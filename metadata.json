@@ -1,0 +1,6 @@
+{
+  "name": "PlayGrid — DGU Campus Sports",
+  "description": "Find players and join casual sports games at DBS Global University, Dehradun.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
