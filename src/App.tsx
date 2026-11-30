@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
 import { AuthView } from './components/AuthView';
 import { CreateGameView } from './components/CreateGameView';
 import { GameDetailSheet } from './components/GameDetailSheet';
@@ -10,16 +11,26 @@ import { OnboardingView } from './components/OnboardingView';
 import { PilotFeedbackModal } from './components/PilotFeedbackModal';
 import { ProfileView } from './components/ProfileView';
 import { StudentSwitcherModal } from './components/StudentSwitcherModal';
-import { TwoFactorSetupLoginView } from './components/TwoFactorSetupLoginView';
-import { TwoFactorVerifyView } from './components/TwoFactorVerifyView';
 import { SEED_FEEDBACK, SEED_GAMES, SEED_STUDENTS } from './data/seedData';
+import { auth, googleProvider } from './firebase';
+import {
+  createFirestoreGame,
+  deleteFirestoreGame,
+  joinFirestoreGame,
+  leaveFirestoreGame,
+  loadOrCreateUserProfile,
+  saveUserProfileToFirestore,
+  subscribeToFirestoreGames,
+  subscribeToUserFeedback,
+  submitFeedbackToFirestore,
+} from './services/firestoreService';
 import { AppTab, GameSession, PilotFeedbackEntry, StudentProfile } from './types/playgrid';
 
 const STORAGE_KEYS = {
-  students: 'playgrid_players_v3',
-  authenticatedId: 'playgrid_auth_player_v3',
-  games: 'playgrid_games_v3',
-  feedback: 'playgrid_feedback_v3',
+  demoStudents: 'playgrid_demo_players_v4',
+  demoAuthId: 'playgrid_demo_auth_v4',
+  sampleGames: 'playgrid_sample_games_v4',
+  demoFeedback: 'playgrid_demo_feedback_v4',
 };
 
 function loadFromStorage<T>(key: string, fallback: T): T {
@@ -32,28 +43,25 @@ function loadFromStorage<T>(key: string, fallback: T): T {
   }
 }
 
-function deriveNameFromEmail(email: string): string {
-  const local = email.split('@')[0] || 'Player';
-  return local
-    .replace(/[._-]+/g, ' ')
-    .replace(/\b\w/g, (c) => c.toUpperCase());
-}
-
 export default function App() {
-  const [students, setStudents] = useState<StudentProfile[]>(() =>
-    loadFromStorage(STORAGE_KEYS.students, SEED_STUDENTS)
-  );
-  const [authenticatedStudentId, setAuthenticatedStudentId] = useState<string | null>(() =>
-    loadFromStorage<string | null>(STORAGE_KEYS.authenticatedId, null)
-  );
-  const [pending2FAStudentId, setPending2FAStudentId] = useState<string | null>(null);
-  const [pendingSetupEmail, setPendingSetupEmail] = useState<string | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [firebaseUser, setFirebaseUser] = useState<StudentProfile | null>(null);
 
-  const [games, setGames] = useState<GameSession[]>(() =>
-    loadFromStorage(STORAGE_KEYS.games, SEED_GAMES)
+  const [demoStudents, setDemoStudents] = useState<StudentProfile[]>(() =>
+    loadFromStorage(STORAGE_KEYS.demoStudents, SEED_STUDENTS)
   );
-  const [feedbackList, setFeedbackList] = useState<PilotFeedbackEntry[]>(() =>
-    loadFromStorage(STORAGE_KEYS.feedback, SEED_FEEDBACK)
+  const [demoAuthId, setDemoAuthId] = useState<string | null>(() =>
+    loadFromStorage<string | null>(STORAGE_KEYS.demoAuthId, null)
+  );
+
+  const [firestoreGames, setFirestoreGames] = useState<GameSession[]>([]);
+  const [sampleGames, setSampleGames] = useState<GameSession[]>(() =>
+    loadFromStorage(STORAGE_KEYS.sampleGames, SEED_GAMES)
+  );
+
+  const [firestoreFeedback, setFirestoreFeedback] = useState<PilotFeedbackEntry[]>([]);
+  const [demoFeedback, setDemoFeedback] = useState<PilotFeedbackEntry[]>(() =>
+    loadFromStorage(STORAGE_KEYS.demoFeedback, SEED_FEEDBACK)
   );
 
   const [activeTab, setActiveTab] = useState<AppTab>('feed');
@@ -62,50 +70,118 @@ export default function App() {
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
+  // Persist demo state in localStorage
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEYS.students, JSON.stringify(students));
+      localStorage.setItem(STORAGE_KEYS.demoStudents, JSON.stringify(demoStudents));
     } catch {
-      // Ignore storage quota errors
+      // Ignore quota errors
     }
-  }, [students]);
+  }, [demoStudents]);
 
   useEffect(() => {
     try {
-      localStorage.setItem(
-        STORAGE_KEYS.authenticatedId,
-        JSON.stringify(authenticatedStudentId)
-      );
+      localStorage.setItem(STORAGE_KEYS.demoAuthId, JSON.stringify(demoAuthId));
     } catch {
-      // Ignore storage quota errors
+      // Ignore quota errors
     }
-  }, [authenticatedStudentId]);
+  }, [demoAuthId]);
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEYS.games, JSON.stringify(games));
+      localStorage.setItem(STORAGE_KEYS.sampleGames, JSON.stringify(sampleGames));
     } catch {
-      // Ignore storage quota errors
+      // Ignore quota errors
     }
-  }, [games]);
+  }, [sampleGames]);
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEYS.feedback, JSON.stringify(feedbackList));
+      localStorage.setItem(STORAGE_KEYS.demoFeedback, JSON.stringify(demoFeedback));
     } catch {
-      // Ignore storage quota errors
+      // Ignore quota errors
     }
-  }, [feedbackList]);
+  }, [demoFeedback]);
 
-  const activeStudent = useMemo(
-    () => students.find((s) => s.id === authenticatedStudentId) ?? null,
-    [students, authenticatedStudentId]
+  // Listen to Firebase Auth state
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (user) => {
+      if (!user) {
+        setFirebaseUser(null);
+        setFirestoreGames([]);
+        setFirestoreFeedback([]);
+        setAuthReady(true);
+        return;
+      }
+
+      try {
+        const profile = await loadOrCreateUserProfile(
+          user.uid,
+          user.displayName || user.email?.split('@')[0] || 'Player',
+          user.email || 'player@gmail.com',
+          user.photoURL || undefined
+        );
+        setFirebaseUser(profile);
+        setDemoAuthId(null);
+      } catch (err) {
+        console.error('Failed to load Firestore user profile:', err);
+        setFirebaseUser({
+          id: user.uid,
+          name: user.displayName || user.email?.split('@')[0] || 'Player',
+          email: user.email || 'player@gmail.com',
+          preferredSports: ['Football', 'Badminton'],
+          skillLevel: 'Intermediate',
+          preferredWindows: ['Evenings'],
+          authProvider: 'firebase-google',
+          profileCompleted: true,
+          photoURL: user.photoURL || undefined,
+        });
+      } finally {
+        setAuthReady(true);
+      }
+    });
+
+    return () => unsub();
+  }, []);
+
+  // Subscribe to Firestore games & user feedback when signed in via Firebase Auth
+  useEffect(() => {
+    if (!firebaseUser) return;
+
+    const unsubGames = subscribeToFirestoreGames((liveGames) => {
+      setFirestoreGames(liveGames);
+    });
+    const unsubFeedback = subscribeToUserFeedback(firebaseUser.id, (entries) => {
+      setFirestoreFeedback(entries);
+    });
+
+    return () => {
+      unsubGames();
+      unsubFeedback();
+    };
+  }, [firebaseUser?.id]);
+
+  const activeDemoStudent = useMemo(
+    () => demoStudents.find((s) => s.id === demoAuthId) ?? null,
+    [demoStudents, demoAuthId]
   );
 
-  const pending2FAStudent = useMemo(
-    () => students.find((s) => s.id === pending2FAStudentId) ?? null,
-    [students, pending2FAStudentId]
-  );
+  const activeStudent = firebaseUser ?? activeDemoStudent;
+
+  // Combine Firestore games with pre-populated sample games so feed is always rich
+  const games = useMemo(() => {
+    if (firebaseUser) {
+      return [...firestoreGames, ...sampleGames];
+    }
+    return sampleGames;
+  }, [firebaseUser, firestoreGames, sampleGames]);
+
+  const feedbackList = useMemo(() => {
+    if (firebaseUser) {
+      return [...firestoreFeedback, ...demoFeedback];
+    }
+    return demoFeedback;
+  }, [firebaseUser, firestoreFeedback, demoFeedback]);
 
   const selectedGame = useMemo(
     () => games.find((g) => g.id === selectedGameId) ?? null,
@@ -128,160 +204,139 @@ export default function App() {
     }, 2400);
   };
 
-  const handleContinueWithEmail = (email: string) => {
-    const cleanEmail = email.trim().toLowerCase();
-    const existing = students.find((s) => s.email.toLowerCase() === cleanEmail);
-
-    if (existing && existing.twoFactorEnabled && existing.totpSecret) {
-      setAuthenticatedStudentId(null);
-      setPendingSetupEmail(null);
-      setPending2FAStudentId(existing.id);
-      return;
+  const handleFirebaseGoogleSignIn = async (): Promise<string | null> => {
+    try {
+      await signInWithPopup(auth, googleProvider);
+      setActiveTab('feed');
+      return null;
+    } catch (error: unknown) {
+      const code =
+        typeof error === 'object' && error !== null && 'code' in error
+          ? String((error as { code: unknown }).code)
+          : '';
+      if (code === 'auth/popup-closed-by-user') {
+        return 'Google sign-in popup was closed. Try again or use Demo Google Account Sign-In below.';
+      }
+      if (
+        code === 'auth/unauthorized-domain' ||
+        code === 'auth/operation-not-allowed' ||
+        code === 'auth/popup-blocked'
+      ) {
+        return 'Google sign-in popup is blocked in this preview window. Use Demo Google Account Sign-In below to continue immediately.';
+      }
+      return 'Could not complete Google popup sign-in here. Use Demo Google Account Sign-In below to continue immediately.';
     }
-
-    setAuthenticatedStudentId(null);
-    setPending2FAStudentId(null);
-    setPendingSetupEmail(cleanEmail);
   };
 
-  const handleCompleteTotpSetupOnLogin = (secretBase32: string) => {
-    if (!pendingSetupEmail) return;
-    const cleanEmail = pendingSetupEmail.toLowerCase();
-    const existing = students.find((s) => s.email.toLowerCase() === cleanEmail);
-
+  const handleDemoGoogleSignIn = (email: string, name: string) => {
+    const cleanEmail = email.trim().toLowerCase();
+    const existing = demoStudents.find((s) => s.email.toLowerCase() === cleanEmail);
     if (existing) {
-      setStudents((prev) =>
-        prev.map((s) =>
-          s.id === existing.id
-            ? { ...s, twoFactorEnabled: true, totpSecret: secretBase32 }
-            : s
-        )
-      );
-      setPendingSetupEmail(null);
-      setAuthenticatedStudentId(existing.id);
+      setDemoAuthId(existing.id);
       setActiveTab('feed');
-      showToast(`Google Authenticator linked — signed in as ${existing.name}`);
+      showToast(`Signed in as ${existing.name}`);
       return;
     }
 
-    const newPlayer: StudentProfile = {
-      id: `player-${Date.now()}`,
-      name: deriveNameFromEmail(cleanEmail),
+    const newDemoUser: StudentProfile = {
+      id: `demo-${Date.now()}`,
+      name,
       email: cleanEmail,
       preferredSports: ['Football', 'Badminton'],
       skillLevel: 'Intermediate',
       preferredWindows: ['Evenings'],
-      authProvider: 'email',
-      twoFactorEnabled: true,
-      totpSecret: secretBase32,
+      authProvider: 'demo-google',
       profileCompleted: false,
     };
 
-    setStudents((prev) => [...prev, newPlayer]);
-    setPendingSetupEmail(null);
-    setAuthenticatedStudentId(newPlayer.id);
-    showToast('Google Authenticator linked — complete your sports profile');
+    setDemoStudents((prev) => [...prev, newDemoUser]);
+    setDemoAuthId(newDemoUser.id);
+    setActiveTab('feed');
   };
 
-  const handleDemoOrSwitchLogin = (playerId: string) => {
-    if (playerId === authenticatedStudentId) return;
-    const target = students.find((s) => s.id === playerId);
+  const handleSelectDemoPlayer = (playerId: string) => {
+    const target = demoStudents.find((s) => s.id === playerId);
     if (!target) return;
-
-    if (target.twoFactorEnabled && target.totpSecret) {
-      setAuthenticatedStudentId(null);
-      setPendingSetupEmail(null);
-      setPending2FAStudentId(target.id);
-      return;
-    }
-
-    setPending2FAStudentId(null);
-    setPendingSetupEmail(null);
-    setAuthenticatedStudentId(target.id);
+    setDemoAuthId(target.id);
     setActiveTab('feed');
     showToast(`Signed in as ${target.name}`);
   };
 
-  const handle2FAVerified = () => {
-    if (!pending2FAStudentId) return;
-    const verifiedId = pending2FAStudentId;
-    const player = students.find((s) => s.id === verifiedId);
-    setPending2FAStudentId(null);
-    setAuthenticatedStudentId(verifiedId);
-    setActiveTab('feed');
-    if (player) {
-      showToast(`Verified — welcome back, ${player.name.split(' ')[0]}`);
+  const handleSignOut = async () => {
+    if (firebaseUser) {
+      try {
+        await signOut(auth);
+      } catch {
+        // Ignore signOut errors
+      }
+      setFirebaseUser(null);
     }
-  };
-
-  const handleResetAuthenticatorOnLogin = (playerId: string) => {
-    setStudents((prev) =>
-      prev.map((s) =>
-        s.id === playerId ? { ...s, twoFactorEnabled: false, totpSecret: undefined } : s
-      )
-    );
-    setPending2FAStudentId(null);
-    setAuthenticatedStudentId(playerId);
-    setActiveTab('profile');
-    showToast('Authenticator reset for testing');
-  };
-
-  const handleSignOut = () => {
-    setAuthenticatedStudentId(null);
-    setPending2FAStudentId(null);
-    setPendingSetupEmail(null);
+    setDemoAuthId(null);
     setSelectedGameId(null);
     showToast('Signed out');
   };
 
-  const handleEnable2FA = (secretBase32: string) => {
-    if (!activeStudent) return;
-    setStudents((prev) =>
-      prev.map((s) =>
-        s.id === activeStudent.id
-          ? { ...s, twoFactorEnabled: true, totpSecret: secretBase32 }
-          : s
-      )
+  const handleUpdateProfile = async (updated: StudentProfile) => {
+    if (updated.authProvider === 'firebase-google') {
+      setFirebaseUser(updated);
+      try {
+        await saveUserProfileToFirestore(updated);
+      } catch (err) {
+        console.error('Failed to save profile to Firestore:', err);
+      }
+      showToast('Profile & match preferences saved');
+      return;
+    }
+
+    setDemoStudents((prev) =>
+      prev.map((s) => (s.id === updated.id ? updated : s))
     );
-    showToast('Google Authenticator 2FA enabled');
+    showToast('Profile & match preferences saved');
   };
 
-  const handleDisable2FA = () => {
+  const handleToggleJoin = async (gameId: string) => {
     if (!activeStudent) return;
-    setStudents((prev) =>
-      prev.map((s) =>
-        s.id === activeStudent.id
-          ? { ...s, twoFactorEnabled: false, totpSecret: undefined }
-          : s
-      )
-    );
-    showToast('2FA disabled for this account');
-  };
+    const targetGame = games.find((g) => g.id === gameId);
+    if (!targetGame) return;
 
-  const handleToggleJoin = (gameId: string) => {
-    if (!activeStudent) return;
-    setGames((prev) =>
+    const alreadyJoined = targetGame.players.some((p) => p.id === activeStudent.id);
+    if (alreadyJoined && targetGame.creatorId === activeStudent.id) {
+      showToast('You are hosting this game — cancel it from Roster or My Games.');
+      return;
+    }
+
+    if (!alreadyJoined && targetGame.players.length >= targetGame.totalPlayersNeeded) {
+      showToast('This game roster is already full.');
+      return;
+    }
+
+    if (targetGame.source === 'firestore' && firebaseUser) {
+      try {
+        if (alreadyJoined) {
+          await leaveFirestoreGame(gameId, activeStudent.id);
+          showToast(`Left ${targetGame.title}`);
+        } else {
+          await joinFirestoreGame(gameId, activeStudent);
+          showToast(`Joined ${targetGame.title}`);
+        }
+      } catch (err) {
+        console.error('Firestore join/leave failed:', err);
+        showToast('Could not update roster right now.');
+      }
+      return;
+    }
+
+    // Local / sample game update
+    setSampleGames((prev) =>
       prev.map((game) => {
         if (game.id !== gameId) return game;
-
-        const alreadyJoined = game.players.some((p) => p.id === activeStudent.id);
         if (alreadyJoined) {
-          if (game.creatorId === activeStudent.id) {
-            showToast('You are hosting this game — cancel it from Roster or My Games.');
-            return game;
-          }
           showToast(`Left ${game.title}`);
           return {
             ...game,
             players: game.players.filter((p) => p.id !== activeStudent.id),
           };
         }
-
-        if (game.players.length >= game.totalPlayersNeeded) {
-          showToast('This game roster is already full.');
-          return game;
-        }
-
         showToast(`Joined ${game.title}`);
         return {
           ...game,
@@ -300,92 +355,101 @@ export default function App() {
     );
   };
 
-  const handleCreateGame = (newGame: GameSession) => {
-    setGames((prev) => [newGame, ...prev]);
+  const handleCreateGame = async (newGame: GameSession) => {
+    if (!activeStudent) return;
+
+    if (firebaseUser) {
+      try {
+        await createFirestoreGame(
+          {
+            title: newGame.title,
+            sport: newGame.sport,
+            skillLevel: newGame.skillLevel,
+            playWindow: newGame.playWindow,
+            timeLabel: newGame.timeLabel,
+            spotLabel: newGame.spotLabel,
+            totalPlayersNeeded: newGame.totalPlayersNeeded,
+            note: newGame.note,
+            creatorId: activeStudent.id,
+            creatorName: activeStudent.name,
+            startsSoon: newGame.startsSoon,
+          },
+          activeStudent
+        );
+        showToast(`Published ${newGame.title}`);
+        return;
+      } catch (err) {
+        console.error('Failed to save game to Firestore, saving locally:', err);
+      }
+    }
+
+    setSampleGames((prev) => [{ ...newGame, source: 'sample' }, ...prev]);
     showToast(`Published ${newGame.title}`);
   };
 
-  const handleDeleteGame = (gameId: string) => {
-    setGames((prev) => prev.filter((g) => g.id !== gameId));
+  const handleDeleteGame = async (gameId: string) => {
+    const target = games.find((g) => g.id === gameId);
+    if (target?.source === 'firestore' && firebaseUser) {
+      try {
+        await deleteFirestoreGame(gameId);
+      } catch (err) {
+        console.error('Failed to delete Firestore game:', err);
+      }
+    } else {
+      setSampleGames((prev) => prev.filter((g) => g.id !== gameId));
+    }
+
     if (selectedGameId === gameId) setSelectedGameId(null);
     showToast('Game removed from feed');
   };
 
-  const handleUpdateProfile = (updated: StudentProfile) => {
-    setStudents((prev) =>
-      prev.map((s) => (s.id === updated.id ? updated : s))
-    );
-    showToast('Profile & match preferences saved');
-  };
+  const handleSubmitFeedback = async (entry: PilotFeedbackEntry) => {
+    if (firebaseUser) {
+      try {
+        await submitFeedbackToFirestore(firebaseUser.id, {
+          playerName: entry.playerName,
+          willingness: entry.willingness,
+          easeRating: entry.easeRating,
+          comment: entry.comment,
+        });
+        showToast('Pilot feedback saved to Firestore');
+        return;
+      } catch (err) {
+        console.error('Failed to save feedback to Firestore, saving locally:', err);
+      }
+    }
 
-  const handleSubmitFeedback = (entry: PilotFeedbackEntry) => {
-    setFeedbackList((prev) => [entry, ...prev]);
+    setDemoFeedback((prev) => [entry, ...prev]);
     showToast('Pilot feedback recorded');
   };
 
   const handleResetDemoData = () => {
-    setStudents(SEED_STUDENTS);
-    setAuthenticatedStudentId(SEED_STUDENTS[0].id);
-    setPending2FAStudentId(null);
-    setPendingSetupEmail(null);
-    setGames(SEED_GAMES);
-    setFeedbackList(SEED_FEEDBACK);
+    setDemoStudents(SEED_STUDENTS);
+    setDemoAuthId(SEED_STUDENTS[0].id);
+    setSampleGames(SEED_GAMES);
+    setDemoFeedback(SEED_FEEDBACK);
     showToast('Demo data restored');
   };
 
-  // Gate 1: Verify existing Google Authenticator 2FA code
-  if (pending2FAStudent) {
+  if (!authReady) {
     return (
-      <>
-        <TwoFactorVerifyView
-          student={pending2FAStudent}
-          onVerified={handle2FAVerified}
-          onResetAuthenticator={handleResetAuthenticatorOnLogin}
-          onCancel={() => setPending2FAStudentId(null)}
-        />
-        {toastMessage && (
-          <div
-            role="status"
-            aria-live="polite"
-            className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs sm:text-sm font-medium shadow-lg whitespace-nowrap"
-          >
-            {toastMessage}
-          </div>
-        )}
-      </>
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+        <div className="text-center space-y-2">
+          <p className="font-display text-xl font-bold text-slate-900">PlayGrid</p>
+          <p className="text-sm text-slate-500">Loading your session...</p>
+        </div>
+      </div>
     );
   }
 
-  // Gate 2: Instant Google Authenticator QR Setup for new/unlinked emails
-  if (pendingSetupEmail) {
-    return (
-      <>
-        <TwoFactorSetupLoginView
-          email={pendingSetupEmail}
-          onCompleteSetup={handleCompleteTotpSetupOnLogin}
-          onCancel={() => setPendingSetupEmail(null)}
-        />
-        {toastMessage && (
-          <div
-            role="status"
-            aria-live="polite"
-            className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs sm:text-sm font-medium shadow-lg whitespace-nowrap"
-          >
-            {toastMessage}
-          </div>
-        )}
-      </>
-    );
-  }
-
-  // Gate 3: Email + Quick Demo Login Screen
   if (!activeStudent) {
     return (
       <>
         <AuthView
-          demoPlayers={students.filter((s) => s.authProvider === 'demo')}
-          onContinueWithEmail={handleContinueWithEmail}
-          onDemoLogin={handleDemoOrSwitchLogin}
+          demoPlayers={demoStudents}
+          onFirebaseGoogleSignIn={handleFirebaseGoogleSignIn}
+          onDemoGoogleSignIn={handleDemoGoogleSignIn}
+          onSelectDemoPlayer={handleSelectDemoPlayer}
         />
         {toastMessage && (
           <div
@@ -400,13 +464,12 @@ export default function App() {
     );
   }
 
-  // Gate 4: Post-login sports profile completion
   if (!activeStudent.profileCompleted) {
     return (
       <OnboardingView
         student={activeStudent}
-        onComplete={(updated) => {
-          handleUpdateProfile(updated);
+        onComplete={async (updated) => {
+          await handleUpdateProfile(updated);
           setActiveTab('feed');
         }}
       />
@@ -458,12 +521,10 @@ export default function App() {
 
         {activeTab === 'profile' && (
           <ProfileView
-            students={students}
+            students={demoStudents}
             activeStudent={activeStudent}
-            onSelectStudent={handleDemoOrSwitchLogin}
+            onSelectStudent={handleSelectDemoPlayer}
             onUpdateProfile={handleUpdateProfile}
-            onEnable2FA={handleEnable2FA}
-            onDisable2FA={handleDisable2FA}
             onSignOut={handleSignOut}
             onResetDemoData={handleResetDemoData}
             onOpenFeedback={() => setFeedbackOpen(true)}
@@ -487,9 +548,9 @@ export default function App() {
 
       <StudentSwitcherModal
         isOpen={switcherOpen}
-        students={students}
+        students={demoStudents}
         activeStudent={activeStudent}
-        onSelectStudent={handleDemoOrSwitchLogin}
+        onSelectStudent={handleSelectDemoPlayer}
         onOpenProfileEditor={() => setActiveTab('profile')}
         onSignOut={handleSignOut}
         onClose={() => setSwitcherOpen(false)}

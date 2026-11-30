@@ -169,7 +169,7 @@ export function GameDetailSheet({
                           {isSelf ? ' (You)' : ''}
                         </p>
                         <p className="text-xs text-slate-500 truncate">
-                          {player.email}
+                          {player.email || `${player.skillLevel} player`}
                         </p>
                       </div>
                     </div>

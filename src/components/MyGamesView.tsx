@@ -283,7 +283,8 @@ export function MyGamesView({
               >
                 <div className="flex items-center justify-between gap-2 text-xs">
                   <span className="font-semibold text-slate-900">
-                    {entry.playerName} · {entry.email}
+                    {entry.playerName}
+                    {entry.email ? ` · ${entry.email}` : ''}
                   </span>
                   <span className="text-emerald-700 font-semibold tabular-nums">
                     {entry.willingness} · {entry.easeRating}/5 ease

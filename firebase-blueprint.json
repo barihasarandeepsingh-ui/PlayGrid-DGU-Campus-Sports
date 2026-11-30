@@ -1,0 +1,234 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Player sports preferences stored per authenticated user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "preferredSports": {
+          "type": "array"
+        },
+        "skillLevel": {
+          "type": "string",
+          "enum": ["Beginner", "Intermediate", "Competitive"]
+        },
+        "preferredWindows": {
+          "type": "array"
+        },
+        "profileCompleted": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "preferredSports",
+        "skillLevel",
+        "preferredWindows",
+        "profileCompleted",
+        "updatedAt"
+      ]
+    },
+    "UserPrivateAccount": {
+      "title": "UserPrivateAccount",
+      "description": "Private PII (email) isolated to the owning authenticated user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "GameSession": {
+      "title": "GameSession",
+      "description": "Open casual sports game session around Dehradun and nearby campuses.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "sport": {
+          "type": "string",
+          "enum": ["Cricket", "Football", "Badminton", "Basketball", "Volleyball", "Table Tennis"]
+        },
+        "skillLevel": {
+          "type": "string",
+          "enum": ["Beginner", "Intermediate", "Competitive"]
+        },
+        "playWindow": {
+          "type": "string",
+          "enum": ["Free Periods", "Evenings", "Weekends"]
+        },
+        "timeLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "spotLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "totalPlayersNeeded": {
+          "type": "number"
+        },
+        "playerCount": {
+          "type": "number"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 280
+        },
+        "creatorId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "creatorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open"]
+        },
+        "startsSoon": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "title",
+        "sport",
+        "skillLevel",
+        "playWindow",
+        "timeLabel",
+        "spotLabel",
+        "totalPlayersNeeded",
+        "playerCount",
+        "note",
+        "creatorId",
+        "creatorName",
+        "status",
+        "startsSoon",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RosterMember": {
+      "title": "RosterMember",
+      "description": "A joined player entry under a game roster subcollection.",
+      "type": "object",
+      "properties": {
+        "gameId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "playerId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "skillLevel": {
+          "type": "string",
+          "enum": ["Beginner", "Intermediate", "Competitive"]
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["gameId", "playerId", "name", "skillLevel", "joinedAt"]
+    },
+    "PilotFeedback": {
+      "title": "PilotFeedback",
+      "description": "Pilot willingness-to-use reaction submitted by an authenticated user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "playerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "willingness": {
+          "type": "string",
+          "enum": ["Yes, definitely", "Maybe", "Probably not"]
+        },
+        "easeRating": {
+          "type": "number"
+        },
+        "comment": {
+          "type": "string",
+          "maxLength": 280
+        },
+        "submittedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "playerName", "willingness", "easeRating", "comment", "submittedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Authenticated user's sports preferences."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateAccount" },
+      "description": "Owner-only PII document storing user email."
+    },
+    "/games/{gameId}": {
+      "schema": { "$ref": "#/entities/GameSession" },
+      "description": "Open casual sports game sessions."
+    },
+    "/games/{gameId}/roster/{playerId}": {
+      "schema": { "$ref": "#/entities/RosterMember" },
+      "description": "Individual joined players on a game's roster."
+    },
+    "/pilotFeedback/{feedbackId}": {
+      "schema": { "$ref": "#/entities/PilotFeedback" },
+      "description": "Pilot feedback reactions scoped per user."
+    }
+  }
+}

@@ -12,7 +12,7 @@ export type PlayWindow = 'Free Periods' | 'Evenings' | 'Weekends';
 
 export type AppTab = 'feed' | 'organize' | 'my-games' | 'profile';
 
-export type AuthProvider = 'email' | 'demo';
+export type AuthProviderType = 'firebase-google' | 'demo-google';
 
 export interface StudentProfile {
   id: string;
@@ -21,18 +21,17 @@ export interface StudentProfile {
   preferredSports: Sport[];
   skillLevel: SkillLevel;
   preferredWindows: PlayWindow[];
-  authProvider: AuthProvider;
-  twoFactorEnabled: boolean;
-  totpSecret?: string;
+  authProvider: AuthProviderType;
   profileCompleted: boolean;
+  photoURL?: string;
 }
 
 export interface RosterPlayer {
   id: string;
   name: string;
-  email: string;
   skillLevel: SkillLevel;
   joinedAt: string;
+  email?: string;
 }
 
 export interface GameSession {
@@ -50,6 +49,7 @@ export interface GameSession {
   players: RosterPlayer[];
   createdAt: string;
   startsSoon?: boolean;
+  source?: 'firestore' | 'sample';
 }
 
 export interface MatchEvaluation {
@@ -66,7 +66,7 @@ export type WillingnessOption = 'Yes, definitely' | 'Maybe' | 'Probably not';
 export interface PilotFeedbackEntry {
   id: string;
   playerName: string;
-  email: string;
+  email?: string;
   willingness: WillingnessOption;
   easeRating: number;
   comment: string;

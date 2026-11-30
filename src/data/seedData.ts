@@ -56,8 +56,7 @@ export const SEED_STUDENTS: StudentProfile[] = [
     preferredSports: ['Football', 'Cricket', 'Badminton'],
     skillLevel: 'Intermediate',
     preferredWindows: ['Evenings', 'Weekends'],
-    authProvider: 'demo',
-    twoFactorEnabled: false,
+    authProvider: 'demo-google',
     profileCompleted: true,
   },
   {
@@ -67,8 +66,7 @@ export const SEED_STUDENTS: StudentProfile[] = [
     preferredSports: ['Badminton', 'Table Tennis', 'Basketball'],
     skillLevel: 'Competitive',
     preferredWindows: ['Free Periods', 'Evenings'],
-    authProvider: 'demo',
-    twoFactorEnabled: false,
+    authProvider: 'demo-google',
     profileCompleted: true,
   },
   {
@@ -78,8 +76,7 @@ export const SEED_STUDENTS: StudentProfile[] = [
     preferredSports: ['Basketball', 'Volleyball', 'Football'],
     skillLevel: 'Beginner',
     preferredWindows: ['Evenings', 'Weekends'],
-    authProvider: 'demo',
-    twoFactorEnabled: false,
+    authProvider: 'demo-google',
     profileCompleted: true,
   },
   {
@@ -89,8 +86,7 @@ export const SEED_STUDENTS: StudentProfile[] = [
     preferredSports: ['Badminton', 'Cricket', 'Table Tennis'],
     skillLevel: 'Intermediate',
     preferredWindows: ['Free Periods', 'Weekends'],
-    authProvider: 'demo',
-    twoFactorEnabled: false,
+    authProvider: 'demo-google',
     profileCompleted: true,
   },
 ];
